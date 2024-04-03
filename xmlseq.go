@@ -462,6 +462,7 @@ func (mv MapSeq) Xml(rootTag ...string) ([]byte, error) {
 	s := new(string)
 	p := new(pretty) // just a stub
 
+	var sb strings.Builder
 	if len(m) == 1 && len(rootTag) == 0 {
 		for key, value := range m {
 			// if it's an array, see if all values are map[string]interface{}
@@ -473,17 +474,17 @@ func (mv MapSeq) Xml(rootTag ...string) ([]byte, error) {
 					switch v.(type) {
 					case map[string]interface{}: // noop
 					default: // anything else
-						err = mapToXmlSeqIndent(false, s, DefaultRootTag, m, p)
+						err = mapToXmlSeqIndent(false, &sb, DefaultRootTag, m, p)
 						goto done
 					}
 				}
 			}
-			err = mapToXmlSeqIndent(false, s, key, value, p)
+			err = mapToXmlSeqIndent(false, &sb, key, value, p)
 		}
 	} else if len(rootTag) == 1 {
-		err = mapToXmlSeqIndent(false, s, rootTag[0], m, p)
+		err = mapToXmlSeqIndent(false, &sb, rootTag[0], m, p)
 	} else {
-		err = mapToXmlSeqIndent(false, s, DefaultRootTag, m, p)
+		err = mapToXmlSeqIndent(false, &sb, DefaultRootTag, m, p)
 	}
 done:
 	if xmlCheckIsValid {
@@ -498,7 +499,7 @@ done:
 			}
 		}
 	}
-	return []byte(*s), err
+	return []byte(sb.String()), err
 }
 
 // The following implementation is provided only for symmetry with NewMapXmlReader[Raw]
@@ -568,31 +569,31 @@ func (mv MapSeq) XmlIndent(prefix, indent string, rootTag ...string) ([]byte, er
 	m := map[string]interface{}(mv)
 
 	var err error
-	s := new(string)
 	p := new(pretty)
 	p.indent = indent
 	p.padding = prefix
 
+	var sb strings.Builder
 	if len(m) == 1 && len(rootTag) == 0 {
 		// this can extract the key for the single map element
 		// use it if it isn't a key for a list
 		for key, value := range m {
 			if _, ok := value.([]interface{}); ok {
-				err = mapToXmlSeqIndent(true, s, DefaultRootTag, m, p)
+				err = mapToXmlSeqIndent(true, &sb, DefaultRootTag, m, p)
 			} else {
-				err = mapToXmlSeqIndent(true, s, key, value, p)
+				err = mapToXmlSeqIndent(true, &sb, key, value, p)
 			}
 		}
 	} else if len(rootTag) == 1 {
-		err = mapToXmlSeqIndent(true, s, rootTag[0], m, p)
+		err = mapToXmlSeqIndent(true, &sb, rootTag[0], m, p)
 	} else {
-		err = mapToXmlSeqIndent(true, s, DefaultRootTag, m, p)
+		err = mapToXmlSeqIndent(true, &sb, DefaultRootTag, m, p)
 	}
 	if xmlCheckIsValid {
-		if _, err = NewMapXml([]byte(*s)); err != nil {
+		if _, err = NewMapXml([]byte(sb.String())); err != nil {
 			return nil, err
 		}
-		d := xml.NewDecoder(bytes.NewReader([]byte(*s)))
+		d := xml.NewDecoder(bytes.NewReader([]byte(sb.String())))
 		for {
 			_, err = d.Token()
 			if err == io.EOF {
@@ -603,12 +604,12 @@ func (mv MapSeq) XmlIndent(prefix, indent string, rootTag ...string) ([]byte, er
 			}
 		}
 	}
-	return []byte(*s), err
+	return []byte(sb.String()), err
 }
 
 // where the work actually happens
 // returns an error if an attribute is not atomic
-func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, pp *pretty) error {
+func mapToXmlSeqIndent(doIndent bool, sb *strings.Builder, key string, value interface{}, pp *pretty) error {
 	var endTag bool
 	var isSimple bool
 	var noEndTag bool
@@ -619,10 +620,11 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 	switch value.(type) {
 	case map[string]interface{}, []byte, string, float64, bool, int, int32, int64, float32:
 		if doIndent {
-			*s += p.padding
+			sb.WriteString(p.padding)
 		}
 		if key != commentK && key != directiveK && key != procinstK {
-			*s += `<` + key
+			sb.WriteString("<")
+			sb.WriteString(key)
 		}
 	}
 	switch value.(type) {
@@ -630,19 +632,27 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 		val := value.(map[string]interface{})
 
 		if key == commentK {
-			*s += `<!--` + val[textK].(string) + `-->`
+			sb.WriteString("<!--")
+			sb.WriteString(val[textK].(string))
+			sb.WriteString("-->")
 			noEndTag = true
 			break
 		}
 
 		if key == directiveK {
-			*s += `<!` + val[textK].(string) + `>`
+			sb.WriteString("<!")
+			sb.WriteString(val[textK].(string))
+			sb.WriteString(">")
 			noEndTag = true
 			break
 		}
 
 		if key == procinstK {
-			*s += `<?` + val[targetK].(string) + ` ` + val[instK].(string) + `?>`
+			sb.WriteString("<?")
+			sb.WriteString(val[targetK].(string))
+			sb.WriteString(" ")
+			sb.WriteString(val[instK].(string))
+			sb.WriteString("?>")
 			noEndTag = true
 			break
 		}
@@ -669,16 +679,28 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 					} else {
 						ss = vv[textK].(string)
 					}
-					*s += ` ` + a.k + `="` + ss + `"`
+					sb.WriteString(" ")
+					sb.WriteString(a.k)
+					sb.WriteString(`="`)
+					sb.WriteString(ss)
+					sb.WriteString(`"`)
 				case float64, bool, int, int32, int64, float32:
-					*s += ` ` + a.k + `="` + fmt.Sprintf("%v", vv[textK]) + `"`
+					sb.WriteString(" ")
+					sb.WriteString(a.k)
+					sb.WriteString(`="`)
+					sb.WriteString(fmt.Sprintf("%v", vv[textK]))
+					sb.WriteString(`"`)
 				case []byte:
 					if xmlEscapeChars {
 						ss = escapeChars(string(vv[textK].([]byte)))
 					} else {
 						ss = string(vv[textK].([]byte))
 					}
-					*s += ` ` + a.k + `="` + ss + `"`
+					sb.WriteString(" ")
+					sb.WriteString(a.k)
+					sb.WriteString(`="`)
+					sb.WriteString(ss)
+					sb.WriteString(`"`)
 				default:
 					return fmt.Errorf("invalid attribute value for: %s", a.k)
 				}
@@ -694,7 +716,8 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 				if xmlEscapeChars {
 					stmp = escapeChars(stmp)
 				}
-				*s += ">" + stmp
+				sb.WriteString(">")
+				sb.WriteString(stmp)
 				endTag = true
 				elen = 1
 			}
@@ -728,9 +751,9 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 		}
 
 		// close tag with possible attributes
-		*s += ">"
+		sb.WriteString(">")
 		if doIndent {
-			*s += "\n"
+			sb.WriteString("\n")
 		}
 		// something more complex
 		p.mapDepth++
@@ -755,7 +778,7 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 				}
 			}
 			i++
-			if err := mapToXmlSeqIndent(doIndent, s, v.k, v.v, p); err != nil {
+			if err := mapToXmlSeqIndent(doIndent, sb, v.k, v.v, p); err != nil {
 				return err
 			}
 			switch v.v.(type) {
@@ -775,7 +798,7 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 			if doIndent {
 				p.Indent()
 			}
-			if err := mapToXmlSeqIndent(doIndent, s, key, v, p); err != nil {
+			if err := mapToXmlSeqIndent(doIndent, sb, key, v, p); err != nil {
 				return err
 			}
 			if doIndent {
@@ -786,9 +809,10 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 	case nil:
 		// terminate the tag
 		if doIndent {
-			*s += p.padding
+			sb.WriteString(p.padding)
 		}
-		*s += "<" + key
+		sb.WriteString("<")
+		sb.WriteString(key)
 		endTag, isSimple = true, true
 		break
 	default: // handle anything - even goofy stuff
@@ -802,13 +826,15 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 			}
 			elen = len(ss)
 			if elen > 0 {
-				*s += ">" + ss
+				sb.WriteString(">")
+				sb.WriteString(ss)
 			}
 		case float64, bool, int, int32, int64, float32:
 			v := fmt.Sprintf("%v", value)
 			elen = len(v)
 			if elen > 0 {
-				*s += ">" + v
+				sb.WriteString(">")
+				sb.WriteString(v)
 			}
 		case []byte: // NOTE: byte is just an alias for uint8
 			// similar to how xml.Marshal handles []byte structure members
@@ -819,7 +845,8 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 			}
 			elen = len(ss)
 			if elen > 0 {
-				*s += ">" + ss
+				sb.WriteString(">")
+				sb.WriteString(ss)
 			}
 		default:
 			var v []byte
@@ -830,11 +857,11 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 				v, err = xml.Marshal(value)
 			}
 			if err != nil {
-				*s += ">UNKNOWN"
+				sb.WriteString(">UNKNOWN")
 			} else {
 				elen = len(v)
 				if elen > 0 {
-					*s += string(v)
+					sb.WriteString(string(v))
 				}
 			}
 		}
@@ -844,31 +871,35 @@ func mapToXmlSeqIndent(doIndent bool, s *string, key string, value interface{}, 
 	if endTag && !noEndTag {
 		if doIndent {
 			if !isSimple {
-				*s += p.padding
+				sb.WriteString(p.padding)
 			}
 		}
 		switch value.(type) {
 		case map[string]interface{}, []byte, string, float64, bool, int, int32, int64, float32:
 			if elen > 0 || useGoXmlEmptyElemSyntax {
 				if elen == 0 {
-					*s += ">"
+					sb.WriteString(">")
 				}
-				*s += `</` + key + ">"
+				sb.WriteString("</")
+				sb.WriteString(key)
+				sb.WriteString(">")
 			} else {
-				*s += `/>`
+				sb.WriteString("/>")
 			}
 		}
 	} else if !noEndTag {
 		if useGoXmlEmptyElemSyntax {
-			*s += `</` + key + ">"
+			sb.WriteString("</")
+			sb.WriteString(key)
+			sb.WriteString(">")
 			// *s += "></" + key + ">"
 		} else {
-			*s += "/>"
+			sb.WriteString("/>")
 		}
 	}
 	if doIndent {
 		if p.cnt > p.start {
-			*s += "\n"
+			sb.WriteString("\n")
 		}
 		p.Outdent()
 	}
